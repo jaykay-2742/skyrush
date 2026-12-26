@@ -1,11 +1,12 @@
 {
-  "name": "aviator-game",
+  "name": "skyrush",
   "private": true,
-  "version": "0.0.0",
+  "version": "1.0.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "vite build",
+    "start": "node server.cjs",
     "lint": "oxlint",
     "preview": "vite preview"
   },
