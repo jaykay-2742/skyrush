@@ -4,7 +4,8 @@ const express = require("express");
 const session = require("express-session");
 const crypto = require("crypto");
 const path = require("path");
-const db = require("./database.cjs");
+
+const { db, initializeDatabase } = require("./database.cjs");
 
 const app = express();
 
@@ -14,6 +15,10 @@ app.use(express.json());
 if (!process.env.SESSION_SECRET) {
   throw new Error("SESSION_SECRET is missing from .env");
 }
+
+// =================================
+// SESSION CONFIGURATION
+// =================================
 
 app.use(session({
   secret: process.env.SESSION_SECRET,
@@ -45,7 +50,15 @@ function hashPassword(password) {
 
 function verifyPassword(password, stored) {
   try {
+    if (!stored || typeof stored !== "string") {
+      return false;
+    }
+
     const [salt, originalHash] = stored.split(":");
+
+    if (!salt || !originalHash) {
+      return false;
+    }
 
     const calculated = crypto.scryptSync(
       password,
@@ -57,6 +70,7 @@ function verifyPassword(password, stored) {
 
     return original.length === calculated.length &&
       crypto.timingSafeEqual(calculated, original);
+
   } catch {
     return false;
   }
@@ -160,9 +174,9 @@ app.post("/api/admin/logout", (req, res) => {
 // ADMIN: VIEW REGISTERED PLAYERS
 // =================================
 
-app.get("/api/admin/players", requireAdmin, (req, res) => {
+app.get("/api/admin/players", requireAdmin, async (req, res) => {
   try {
-    const players = db.prepare(`
+    const result = await db.query(`
       SELECT
         id,
         phone,
@@ -170,12 +184,12 @@ app.get("/api/admin/players", requireAdmin, (req, res) => {
         created_at
       FROM players
       ORDER BY created_at DESC
-    `).all();
+    `);
 
     res.json({
       success: true,
-      total: players.length,
-      players
+      total: result.rows.length,
+      players: result.rows
     });
 
   } catch (error) {
@@ -191,7 +205,7 @@ app.get("/api/admin/players", requireAdmin, (req, res) => {
 // PLAYER REGISTRATION
 // =================================
 
-app.post("/api/player/register", (req, res) => {
+app.post("/api/player/register", async (req, res) => {
   const phoneInput = String(req.body.phone || "").trim();
   const password = String(req.body.password || "");
 
@@ -209,30 +223,32 @@ app.post("/api/player/register", (req, res) => {
     });
   }
 
-  const existing = db.prepare(
-    "SELECT id FROM players WHERE phone = ?"
-  ).get(phone);
-
-  if (existing) {
-    return res.status(409).json({
-      message: "Phone number already registered."
-    });
-  }
-
-  const passwordHash = hashPassword(password);
-
   try {
-    const result = db.prepare(`
+    const existing = await db.query(
+      "SELECT id FROM players WHERE phone = $1",
+      [phone]
+    );
+
+    if (existing.rows.length > 0) {
+      return res.status(409).json({
+        message: "Phone number already registered."
+      });
+    }
+
+    const passwordHash = hashPassword(password);
+
+    const result = await db.query(`
       INSERT INTO players (
         phone,
         password_hash,
         verified,
         balance
       )
-      VALUES (?, ?, 0, 0)
-    `).run(phone, passwordHash);
+      VALUES ($1, $2, 0, 0)
+      RETURNING id, phone, balance
+    `, [phone, passwordHash]);
 
-    const playerId = Number(result.lastInsertRowid);
+    const player = result.rows[0];
 
     req.session.regenerate((error) => {
       if (error) {
@@ -241,7 +257,7 @@ app.post("/api/player/register", (req, res) => {
         });
       }
 
-      req.session.playerId = playerId;
+      req.session.playerId = player.id;
 
       req.session.save((saveError) => {
         if (saveError) {
@@ -253,16 +269,22 @@ app.post("/api/player/register", (req, res) => {
         res.status(201).json({
           success: true,
           player: {
-            id: playerId,
-            phone,
-            balance: 0
+            id: player.id,
+            phone: player.phone,
+            balance: Number(player.balance)
           }
         });
       });
     });
 
   } catch (error) {
-    console.error(error);
+    console.error("Registration error:", error);
+
+    if (error.code === "23505") {
+      return res.status(409).json({
+        message: "Phone number already registered."
+      });
+    }
 
     res.status(500).json({
       message: "Could not create account."
@@ -274,7 +296,7 @@ app.post("/api/player/register", (req, res) => {
 // PLAYER LOGIN
 // =================================
 
-app.post("/api/player/login", (req, res) => {
+app.post("/api/player/login", async (req, res) => {
   const phoneInput = String(req.body.phone || "").trim();
   const password = String(req.body.password || "");
 
@@ -286,62 +308,77 @@ app.post("/api/player/login", (req, res) => {
 
   const phone = "+254" + phoneInput.substring(1);
 
-  const player = db.prepare(
-    "SELECT * FROM players WHERE phone = ?"
-  ).get(phone);
+  try {
+    const result = await db.query(
+      "SELECT * FROM players WHERE phone = $1",
+      [phone]
+    );
 
-  if (
-    !player ||
-    !verifyPassword(password, player.password_hash)
-  ) {
-    return res.status(401).json({
-      message: "Incorrect phone number or password."
-    });
-  }
+    const player = result.rows[0];
 
-  req.session.regenerate((error) => {
-    if (error) {
-      return res.status(500).json({
-        message: "Login failed."
+    if (
+      !player ||
+      !player.is_active ||
+      !verifyPassword(password, player.password_hash)
+    ) {
+      return res.status(401).json({
+        message: "Incorrect phone number or password."
       });
     }
 
-    req.session.playerId = player.id;
-
-    req.session.save((saveError) => {
-      if (saveError) {
+    req.session.regenerate((error) => {
+      if (error) {
         return res.status(500).json({
-          message: "Could not save player session."
+          message: "Login failed."
         });
       }
 
-      res.json({
-        success: true,
-        player: {
-          id: player.id,
-          phone: player.phone,
-          balance: player.balance
+      req.session.playerId = player.id;
+
+      req.session.save((saveError) => {
+        if (saveError) {
+          return res.status(500).json({
+            message: "Could not save player session."
+          });
         }
+
+        res.json({
+          success: true,
+          player: {
+            id: player.id,
+            phone: player.phone,
+            balance: Number(player.balance)
+          }
+        });
       });
     });
-  });
+
+  } catch (error) {
+    console.error("Login error:", error);
+
+    res.status(500).json({
+      message: "Could not log in."
+    });
+  }
 });
 
 // =================================
 // PLAYER PROFILE
 // =================================
 
-app.get("/api/player/me", requirePlayer, (req, res) => {
+app.get("/api/player/me", requirePlayer, async (req, res) => {
   try {
-    const player = db.prepare(`
+    const result = await db.query(`
       SELECT
         id,
         phone,
         balance,
         created_at
       FROM players
-      WHERE id = ?
-    `).get(req.session.playerId);
+      WHERE id = $1
+    `, [req.session.playerId]);
+
+    const player = result.rows[0];
 
     if (!player) {
       return res.status(401).json({
@@ -352,7 +389,7 @@ app.get("/api/player/me", requirePlayer, (req, res) => {
     res.json({
       id: player.id,
       phone: player.phone,
-      balance: player.balance,
+      balance: Number(player.balance),
       created_at: player.created_at
     });
 
@@ -580,7 +617,6 @@ setInterval(() => {
 
   // COUNTDOWN PHASE
   if (game.status === "COUNTDOWN") {
-
     const remaining = countdownEndsAt - Date.now();
 
     game.countdown = Math.max(
@@ -651,6 +687,18 @@ app.use((req, res, next) => {
 
 const PORT = process.env.PORT || 3000;
 
-app.listen(PORT, () => {
-  console.log(`SkyRush server running on port ${PORT}`);
-});
+async function startServer() {
+  try {
+    await initializeDatabase();
+
+    app.listen(PORT, () => {
+      console.log(`SkyRush server running on port ${PORT}`);
+    });
+
+  } catch (error) {
+    console.error("Failed to initialize database:", error);
+    process.exit(1);
+  }
+}
+
+startServer();
