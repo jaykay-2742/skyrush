@@ -3,10 +3,12 @@ require("dotenv").config();
 const express = require("express");
 const session = require("express-session");
 const crypto = require("crypto");
+const path = require("path");
 const db = require("./database.cjs");
 
 const app = express();
 
+app.set("trust proxy", 1);
 app.use(express.json());
 
 if (!process.env.SESSION_SECRET) {
@@ -20,7 +22,7 @@ app.use(session({
   cookie: {
     httpOnly: true,
     sameSite: "lax",
-    secure: false,
+    secure: process.env.NODE_ENV === "production",
     maxAge: 30 * 60 * 1000
   }
 }));
@@ -621,9 +623,34 @@ setInterval(() => {
 }, 100);
 
 // =================================
+// SERVE FRONTEND WEBSITE
+// =================================
+
+const frontendPath = path.join(__dirname, "dist");
+
+app.use(express.static(frontendPath));
+
+app.use((req, res, next) => {
+  if (req.method !== "GET") {
+    return next();
+  }
+
+  res.sendFile(
+    path.join(frontendPath, "index.html"),
+    (error) => {
+      if (error) {
+        next(error);
+      }
+    }
+  );
+});
+
+// =================================
 // START SERVER
 // =================================
 
-app.listen(3000, () => {
-  console.log("SkyRush server running on port 3000");
+const PORT = process.env.PORT || 3000;
+
+app.listen(PORT, () => {
+  console.log(`SkyRush server running on port ${PORT}`);
 });
