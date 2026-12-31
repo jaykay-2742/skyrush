@@ -83,6 +83,7 @@ function verifyPassword(password, stored) {
 function requireAdmin(req, res, next) {
   if (req.session.isAdmin !== true) {
     return res.status(401).json({
+      success: false,
       message: "Administrator access required"
     });
   }
@@ -90,14 +91,40 @@ function requireAdmin(req, res, next) {
   next();
 }
 
-function requirePlayer(req, res, next) {
+// Check that the player still exists and is active.
+async function requirePlayer(req, res, next) {
   if (!req.session.playerId) {
     return res.status(401).json({
       message: "Player login required"
     });
   }
 
-  next();
+  try {
+    const result = await db.query(
+      `SELECT id, is_active FROM players WHERE id = $1`,
+      [req.session.playerId]
+    );
+
+    const player = result.rows[0];
+
+    if (!player || player.is_active === false) {
+      req.session.destroy(() => {});
+
+      return res.status(403).json({
+        success: false,
+        message: "Your account is suspended or unavailable."
+      });
+    }
+
+    next();
+
+  } catch (error) {
+    console.error("Player access check error:", error);
+
+    res.status(500).json({
+      message: "Could not verify player account."
+    });
+  }
 }
 
 // =================================
@@ -166,6 +193,7 @@ app.post("/api/admin/logout", (req, res) => {
     }
 
     res.clearCookie("connect.sid");
+
     res.json({ success: true });
   });
 });
@@ -181,7 +209,8 @@ app.get("/api/admin/players", requireAdmin, async (req, res) => {
         id,
         phone,
         balance,
-        created_at
+        created_at,
+        is_active
       FROM players
       ORDER BY created_at DESC
     `);
@@ -196,10 +225,66 @@ app.get("/api/admin/players", requireAdmin, async (req, res) => {
     console.error("Player retrieval error:", error);
 
     res.status(500).json({
+      success: false,
       message: "Could not retrieve players."
     });
   }
 });
+
+// =================================
+// ADMIN: ACTIVATE OR SUSPEND PLAYER
+// =================================
+
+app.patch(
+  "/api/admin/players/:id/status",
+  requireAdmin,
+  async (req, res) => {
+    try {
+      const playerId = req.params.id;
+      const { is_active } = req.body;
+
+      if (
+        !/^\d+$/.test(playerId) ||
+        typeof is_active !== "boolean"
+      ) {
+        return res.status(400).json({
+          success: false,
+          message: "Invalid player status request."
+        });
+      }
+
+      const result = await db.query(`
+        UPDATE players
+        SET is_active = $1
+        WHERE id = $2
+        RETURNING id, phone, is_active
+      `, [is_active, playerId]);
+
+      if (result.rows.length === 0) {
+        return res.status(404).json({
+          success: false,
+          message: "Player not found."
+        });
+      }
+
+      res.json({
+        success: true,
+        message: is_active
+          ? "Player activated successfully."
+          : "Player suspended successfully.",
+        player: result.rows[0]
+      });
+
+    } catch (error) {
+      console.error("Player status update error:", error);
+
+      res.status(500).json({
+        success: false,
+        message: "Could not update player status."
+      });
+    }
+  }
+);
 
 // =================================
 // PLAYER REGISTRATION
@@ -318,7 +403,7 @@ app.post("/api/player/login", async (req, res) => {
 
     if (
       !player ||
-      !player.is_active ||
+      player.is_active === false ||
       !verifyPassword(password, player.password_hash)
     ) {
       return res.status(401).json({
@@ -406,7 +491,11 @@ app.get("/api/player/me", requirePlayer, async (req, res) => {
 // PLAYER LOGOUT
 // =================================
 
-app.post("/api/player/logout", requirePlayer, (req, res) => {
+app.post("/api/player/logout", (req, res) => {
+  if (!req.session) {
+    return res.json({ success: true });
+  }
+
   req.session.destroy((error) => {
     if (error) {
       return res.status(500).json({
@@ -415,6 +504,7 @@ app.post("/api/player/logout", requirePlayer, (req, res) => {
     }
 
     res.clearCookie("connect.sid");
+
     res.json({ success: true });
   });
 });
