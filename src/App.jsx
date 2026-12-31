@@ -1,7 +1,21 @@
+```jsx
 import { useEffect, useState } from "react";
 import Player from "./Player";
 import "./App.css";
 import skyRushLogo from "./assets/skyrush-logo.png";
+
+function formatDate(dateValue) {
+  if (!dateValue) return "Not available";
+
+  const date = new Date(dateValue);
+
+  if (Number.isNaN(date.getTime())) return "Not available";
+
+  return date.toLocaleString("en-KE", {
+    dateStyle: "medium",
+    timeStyle: "short"
+  });
+}
 
 function AdminPanel() {
   const [username, setUsername] = useState("");
@@ -16,6 +30,7 @@ function AdminPanel() {
   const [playerCount, setPlayerCount] = useState(0);
   const [playersLoading, setPlayersLoading] = useState(false);
   const [search, setSearch] = useState("");
+  const [updatingPlayer, setUpdatingPlayer] = useState(null);
 
   useEffect(() => {
     fetch("/api/admin/check")
@@ -38,6 +53,7 @@ function AdminPanel() {
 
     updateGame();
     const timer = setInterval(updateGame, 250);
+
     return () => clearInterval(timer);
   }, [loggedIn]);
 
@@ -46,12 +62,15 @@ function AdminPanel() {
 
     try {
       const res = await fetch("/api/admin/players");
-      if (!res.ok) throw new Error("Could not load registered players");
+
+      if (!res.ok) {
+        throw new Error("Could not load registered players");
+      }
 
       const data = await res.json();
+
       setPlayers(data.players || []);
-      setPlayerCount(data.total || 0);
-      setMessage("");
+      setPlayerCount(data.total ?? (data.players || []).length);
     } catch (error) {
       setMessage(error.message);
     } finally {
@@ -62,6 +81,36 @@ function AdminPanel() {
   useEffect(() => {
     if (loggedIn) fetchPlayers();
   }, [loggedIn]);
+
+  async function changePlayerStatus(playerId, is_active) {
+    setUpdatingPlayer(playerId);
+    setMessage("");
+
+    try {
+      const res = await fetch(`/api/admin/players/${playerId}/status`, {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({ is_active })
+      });
+
+      const data = await res.json();
+
+      if (!res.ok) {
+        setMessage(data.message || "Could not update player status.");
+        return;
+      }
+
+      setMessage(data.message || "Player status updated successfully.");
+
+      await fetchPlayers();
+    } catch {
+      setMessage("Cannot connect to server.");
+    } finally {
+      setUpdatingPlayer(null);
+    }
+  }
 
   const filteredPlayers = players.filter((player) => {
     const value = search.trim().toLowerCase();
@@ -106,12 +155,16 @@ function AdminPanel() {
       });
 
       const data = await res.json();
+
       setMessage(data.message || "Action completed");
 
       if (!res.ok) return;
 
       const state = await fetch("/api/game/state");
-      if (state.ok) setGame(await state.json());
+
+      if (state.ok) {
+        setGame(await state.json());
+      }
     } catch {
       setMessage("Cannot connect to server");
     }
@@ -119,6 +172,7 @@ function AdminPanel() {
 
   async function logout() {
     await fetch("/api/admin/logout", { method: "POST" });
+
     setLoggedIn(false);
     setPlayers([]);
     setPlayerCount(0);
@@ -129,7 +183,6 @@ function AdminPanel() {
     return (
       <div className="login-page">
         <form className="login-card" onSubmit={login}>
-
           <img
             src={skyRushLogo}
             alt="SkyRush Logo"
@@ -161,8 +214,8 @@ function AdminPanel() {
           />
 
           <button type="submit">LOGIN</button>
-          <p>{message}</p>
 
+          <p>{message}</p>
         </form>
       </div>
     );
@@ -179,9 +232,7 @@ function AdminPanel() {
 
   return (
     <div className="game-container">
-
       <header className="header">
-
         <div className="brand">
           <img
             src={skyRushLogo}
@@ -192,24 +243,26 @@ function AdminPanel() {
               objectFit: "contain"
             }}
           />
+
           <span style={{ marginLeft: "10px", fontWeight: "bold" }}>
             ADMIN
           </span>
         </div>
 
         <span className="online-indicator">● ADMIN LIVE</span>
-
       </header>
 
-      <section className={`game-screen admin-game-screen ${isCrashed ? "crashed-screen" : ""}`}>
-
+      <section
+        className={`game-screen admin-game-screen ${
+          isCrashed ? "crashed-screen" : ""
+        }`}
+      >
         <div className="game-top">
           <span>ROUND #{game?.round || 0}</span>
           <span className="status">{status}</span>
         </div>
 
         <div className={`flight-area ${isFlying ? "active-flight" : ""}`}>
-
           <div className="flight-stars"></div>
 
           <svg
@@ -235,9 +288,11 @@ function AdminPanel() {
             )}
           </svg>
 
-          <div className={`multiplier ${
-            isFlying ? "multiplier-active" : ""
-          } ${isCrashed ? "multiplier-crashed" : ""}`}>
+          <div
+            className={`multiplier ${
+              isFlying ? "multiplier-active" : ""
+            } ${isCrashed ? "multiplier-crashed" : ""}`}
+          >
             {multiplier.toFixed(2)}x
           </div>
 
@@ -264,9 +319,11 @@ function AdminPanel() {
           {isCountdown && (
             <div className="countdown-overlay">
               <div className="countdown-title">GET READY!</div>
+
               <div key={countdown} className="countdown-number">
                 {countdown}
               </div>
+
               <div className="countdown-subtitle">
                 PLANE TAKING OFF
               </div>
@@ -303,20 +360,18 @@ function AdminPanel() {
               WAITING FOR NEXT ROUND
             </div>
           )}
-
         </div>
 
         <div className="game-message">
           ADMIN GAME MONITOR
         </div>
-
       </section>
 
       <section className="settings">
-
-        <h2>GAME SETTINGS & CONTROLS</h2>
+        <h2>GAME SETTINGS &amp; CONTROLS</h2>
 
         <label>Round duration (seconds)</label>
+
         <input
           type="number"
           value={duration}
@@ -324,6 +379,7 @@ function AdminPanel() {
         />
 
         <label>Growth rate</label>
+
         <input
           type="number"
           step="0.01"
@@ -332,13 +388,14 @@ function AdminPanel() {
         />
 
         <div className="buttons">
-
           <button
             disabled={isFlying || isCountdown}
-            onClick={() => adminAction("settings", {
-              duration: Number(duration),
-              growthRate: Number(growthRate)
-            })}
+            onClick={() =>
+              adminAction("settings", {
+                duration: Number(duration),
+                growthRate: Number(growthRate)
+              })
+            }
           >
             SAVE SETTINGS
           </button>
@@ -356,15 +413,12 @@ function AdminPanel() {
           >
             STOP ROUND
           </button>
-
         </div>
 
         <p>{message}</p>
-
       </section>
 
       <section className="settings" style={{ marginTop: "25px" }}>
-
         <h2>REGISTERED PLAYERS</h2>
 
         <h3>Total Registered Players: {playerCount}</h3>
@@ -382,38 +436,44 @@ function AdminPanel() {
           }}
         />
 
-        <button onClick={() => setSearch("")} style={{ margin: "8px" }}>
+        <button
+          onClick={() => setSearch("")}
+          style={{ margin: "8px" }}
+        >
           CLEAR SEARCH
         </button>
 
-        <p>Showing {filteredPlayers.length} of {playerCount} players</p>
+        <p>
+          Showing {filteredPlayers.length} of {playerCount} players
+        </p>
 
         <button onClick={fetchPlayers} disabled={playersLoading}>
           {playersLoading ? "LOADING..." : "REFRESH PLAYERS"}
         </button>
 
         <div style={{ overflowX: "auto", marginTop: "20px" }}>
-
-          <table style={{
-            width: "100%",
-            borderCollapse: "collapse",
-            textAlign: "left"
-          }}>
-
+          <table
+            style={{
+              width: "100%",
+              borderCollapse: "collapse",
+              textAlign: "left"
+            }}
+          >
             <thead>
               <tr>
                 <th style={{ padding: "10px" }}>ID</th>
                 <th style={{ padding: "10px" }}>PHONE</th>
                 <th style={{ padding: "10px" }}>BALANCE</th>
                 <th style={{ padding: "10px" }}>REGISTERED</th>
+                <th style={{ padding: "10px" }}>STATUS</th>
+                <th style={{ padding: "10px" }}>ACTION</th>
               </tr>
             </thead>
 
             <tbody>
-
               {filteredPlayers.length === 0 ? (
                 <tr>
-                  <td colSpan="4" style={{ padding: "15px" }}>
+                  <td colSpan="6" style={{ padding: "15px" }}>
                     {playersLoading
                       ? "Loading players..."
                       : search
@@ -422,36 +482,75 @@ function AdminPanel() {
                   </td>
                 </tr>
               ) : (
-                filteredPlayers.map((player) => (
-                  <tr key={player.id}>
-                    <td style={{ padding: "10px" }}>{player.id}</td>
-                    <td style={{ padding: "10px" }}>{player.phone}</td>
-                    <td style={{ padding: "10px" }}>
-                      KSh {Number(player.balance).toFixed(2)}
-                    </td>
-                    <td style={{ padding: "10px" }}>
-                      {player.created_at
-                        ? new Date(
-                            player.created_at.replace(" ", "T") + "Z"
-                          ).toLocaleString()
-                        : "Not available"}
-                    </td>
-                  </tr>
-                ))
+                filteredPlayers.map((player) => {
+                  const isActive = player.is_active !== false;
+
+                  return (
+                    <tr key={player.id}>
+                      <td style={{ padding: "10px" }}>
+                        {player.id}
+                      </td>
+
+                      <td style={{ padding: "10px" }}>
+                        {player.phone}
+                      </td>
+
+                      <td style={{ padding: "10px" }}>
+                        KSh {Number(player.balance || 0).toFixed(2)}
+                      </td>
+
+                      <td style={{ padding: "10px" }}>
+                        {formatDate(player.created_at)}
+                      </td>
+
+                      <td style={{ padding: "10px" }}>
+                        <span
+                          style={{
+                            color: isActive ? "#16c784" : "#ff4545",
+                            fontWeight: "bold"
+                          }}
+                        >
+                          {isActive ? "ACTIVE" : "SUSPENDED"}
+                        </span>
+                      </td>
+
+                      <td style={{ padding: "10px" }}>
+                        <button
+                          disabled={updatingPlayer === player.id}
+                          onClick={() =>
+                            changePlayerStatus(player.id, !isActive)
+                          }
+                          style={{
+                            background: isActive ? "#dc3545" : "#16a34a",
+                            color: "white",
+                            padding: "9px 14px",
+                            border: "none",
+                            borderRadius: "5px",
+                            cursor: updatingPlayer === player.id
+                              ? "not-allowed"
+                              : "pointer",
+                            opacity: updatingPlayer === player.id ? 0.6 : 1
+                          }}
+                        >
+                          {updatingPlayer === player.id
+                            ? "UPDATING..."
+                            : isActive
+                              ? "SUSPEND"
+                              : "ACTIVATE"}
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })
               )}
-
             </tbody>
-
           </table>
-
         </div>
-
       </section>
 
       <div style={{ marginTop: "25px" }}>
         <button onClick={logout}>ADMIN LOGOUT</button>
       </div>
-
     </div>
   );
 }
@@ -483,9 +582,10 @@ function PlayerAuth() {
     }
 
     try {
-      const endpoint = mode === "register"
-        ? "/api/player/register"
-        : "/api/player/login";
+      const endpoint =
+        mode === "register"
+          ? "/api/player/register"
+          : "/api/player/login";
 
       const res = await fetch(endpoint, {
         method: "POST",
@@ -508,6 +608,7 @@ function PlayerAuth() {
 
   async function logout() {
     await fetch("/api/player/logout", { method: "POST" });
+
     setLoggedIn(false);
     setPassword("");
     setMessage("You have logged out.");
@@ -523,6 +624,7 @@ function PlayerAuth() {
         <div style={{ textAlign: "right", padding: "12px" }}>
           <button onClick={logout}>PLAYER LOGOUT</button>
         </div>
+
         <Player />
       </>
     );
@@ -530,9 +632,7 @@ function PlayerAuth() {
 
   return (
     <div className="login-page">
-
       <form className="login-card" onSubmit={submit}>
-
         <img
           src={skyRushLogo}
           alt="SkyRush Logo"
@@ -589,9 +689,7 @@ function PlayerAuth() {
         >
           {mode === "register" ? "LOGIN HERE" : "CREATE ACCOUNT"}
         </button>
-
       </form>
-
     </div>
   );
 }
@@ -605,3 +703,4 @@ function App() {
 }
 
 export default App;
+```
